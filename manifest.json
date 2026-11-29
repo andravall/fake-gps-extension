@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Fake Location",
+  "version": "1.0.0",
+  "description": "Gunakan koordinat pilihan untuk Geolocation API pada halaman web.",
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "permissions": ["storage", "windows"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "Fake Location",
+    "default_icon": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["location.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["settings.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ]
+}

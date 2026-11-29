@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fake Location</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-icon" src="icon48.png" alt="" width="28" height="28">
+      <h1 class="brand-title">Fake Location</h1>
+    </div>
+    <div class="signal-status" aria-live="polite">
+      <span class="signal-bars" aria-hidden="true">
+        <span class="bar b1"></span>
+        <span class="bar b2"></span>
+        <span class="bar b3"></span>
+      </span>
+      <span id="signal-label">Nonaktif</span>
+    </div>
+  </header>
+
+  <section class="map-wrap" aria-label="Peta satelit lokasi">
+    <div class="map-stage" id="map-stage">
+      <div class="map-grid-fallback" aria-hidden="true"></div>
+      <div class="tile-layers" id="tile-layers" aria-hidden="true"></div>
+
+      <div class="viewfinder-corners" aria-hidden="true">
+        <span class="vf-c tl"></span>
+        <span class="vf-c tr"></span>
+        <span class="vf-c bl"></span>
+        <span class="vf-c br"></span>
+      </div>
+
+      <div class="reticle" aria-hidden="true">
+        <div class="reticle-h"></div>
+        <div class="reticle-v"></div>
+        <div class="accuracy-ring" id="accuracy-ring"></div>
+        <div class="center-pin" id="center-pin">
+          <span class="pin-pulse"></span>
+          <span class="pin-dot"></span>
+        </div>
+      </div>
+
+      <div class="map-empty-note" id="map-empty-note">
+        Geser peta atau tempel koordinat
+      </div>
+
+      <div class="map-offline-note" id="map-offline-note" hidden>
+        Citra satelit tidak tersedia (offline)
+      </div>
+
+      <div class="map-top-left">
+        <button id="label-toggle" type="button" class="hud-toggle" aria-pressed="false" title="Tampilkan label nama tempat">
+          Label
+        </button>
+      </div>
+
+      <span class="map-credit">© Esri</span>
+
+      <div class="zoom-stack" role="group" aria-label="Kontrol zoom peta">
+        <button id="zoom-in" type="button" class="zoom-btn" aria-label="Perbesar peta" title="Perbesar (+)">
+          <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M7 2.75v8.5M2.75 7h8.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button id="zoom-out" type="button" class="zoom-btn" aria-label="Perkecil peta" title="Perkecil (−)">
+          <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path d="M2.75 7h8.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="telemetry-strip">
+      <div class="tele-coords">
+        <span class="tele-dot" aria-hidden="true"></span>
+        <span id="map-readout" class="map-readout">Satelit · z4</span>
+      </div>
+      <div class="tele-right">
+        <span id="acc-tag" class="acc-tag" hidden>±10m</span>
+        <div class="scale-wrap" aria-hidden="true">
+          <span id="scale-label" class="scale-label">500 km</span>
+          <span id="scale-bar" class="scale-bar"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="controls">
+    <div class="field-row">
+      <label for="coordinates">Latitude, Longitude</label>
+      <div class="field-actions">
+        <button id="copy-btn" type="button" class="text-action" hidden>Salin</button>
+        <span id="field-hint" class="field-hint">±90, ±180</span>
+      </div>
+    </div>
+
+    <div class="input-box" id="input-box">
+      <input
+        id="coordinates"
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="-7.280031768790408, 112.79311753643455"
+      >
+      <button id="clear-btn" type="button" class="clear-btn" aria-label="Hapus koordinat" title="Hapus" hidden>
+        <svg viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <path d="M3.5 3.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <span class="lock-icon" aria-hidden="true" title="Terkunci saat aktif">
+        <svg viewBox="0 0 14 14" fill="none">
+          <rect x="2.75" y="6.25" width="8.5" height="6" rx="1.4" stroke="currentColor" stroke-width="1.35"/>
+          <path d="M4.5 6.25V4.5a2.5 2.5 0 0 1 5 0v1.75" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+        </svg>
+      </span>
+    </div>
+
+    <button id="toggle" type="button" class="toggle-btn">
+      <svg class="toggle-icon icon-start" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 2a4.25 4.25 0 0 1 4.25 4.25C12.25 9.35 8 14 8 14S3.75 9.35 3.75 6.25A4.25 4.25 0 0 1 8 2Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+        <circle cx="8" cy="6.25" r="1.45" fill="currentColor"/>
+      </svg>
+      <svg class="toggle-icon icon-stop" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4.6 3.9a5.5 5.5 0 1 0 6.8 0" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+        <path d="M8 2v4.8" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+      </svg>
+      <span id="toggle-label">Aktifkan</span>
+    </button>
+
+    <p id="status" role="status"></p>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
