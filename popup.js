@@ -30,11 +30,26 @@ const copyBtn = document.querySelector('#copy-btn');
 const clearBtn = document.querySelector('#clear-btn');
 const fieldHint = document.querySelector('#field-hint');
 const inputBox = document.querySelector('#input-box');
+const presetNameInput = document.querySelector('#preset-name');
+const presetSaveBtn = document.querySelector('#preset-save');
+const presetListEl = document.querySelector('#preset-list');
+const scopeAllBtn = document.querySelector('#scope-all');
+const scopeAllowlistBtn = document.querySelector('#scope-allowlist');
+const allowlistPanel = document.querySelector('#allowlist-panel');
+const allowlistInput = document.querySelector('#allowlist-input');
+const allowlistAddBtn = document.querySelector('#allowlist-add');
+const allowlistCurrentBtn = document.querySelector('#allowlist-current');
+const allowlistChipsEl = document.querySelector('#allowlist-chips');
 
 const ERROR_MESSAGE =
   'Tempel latitude, longitude (contoh: -7.280031768790408, 112.79311753643455). Batas: ±90, ±180.';
+const ALLOWLIST_EMPTY_MESSAGE =
+  'Tambahkan minimal satu domain agar Fake Location aktif pada daftar situs.';
 
 let enabled = false;
+let scopeMode = 'all';
+let allowlist = [];
+let presets = [];
 let showLabels = false;
 let copyTimer = null;
 let lastWheelAt = 0;
@@ -54,12 +69,16 @@ const hasChromeStorage =
   Boolean(chrome.storage?.local) &&
   Boolean(chrome.storage?.session);
 
+const hasRuntimeMessaging =
+  typeof chrome !== 'undefined' && Boolean(chrome.runtime?.sendMessage);
+
 const store = {
   getLocal(keys) {
     if (hasChromeStorage) return chrome.storage.local.get(keys);
     try {
-      const raw = localStorage.getItem('fakeLocation:coords');
-      return Promise.resolve(raw ? JSON.parse(raw) : {});
+      const raw = localStorage.getItem('fakeLocation:local');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return Promise.resolve(parsed);
     } catch {
       return Promise.resolve({});
     }
@@ -67,7 +86,9 @@ const store = {
   setLocal(value) {
     if (hasChromeStorage) return chrome.storage.local.set(value);
     try {
-      localStorage.setItem('fakeLocation:coords', JSON.stringify(value));
+      const raw = localStorage.getItem('fakeLocation:local');
+      const prev = raw ? JSON.parse(raw) : {};
+      localStorage.setItem('fakeLocation:local', JSON.stringify({ ...prev, ...value }));
     } catch {
       // Ignore storage failures in standalone preview
     }
@@ -91,6 +112,94 @@ const store = {
     return Promise.resolve();
   },
 };
+
+function normalizeScopeMode(raw) {
+  return raw === 'allowlist' ? 'allowlist' : 'all';
+}
+
+function normalizeDomain(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  let text = raw.trim().toLowerCase();
+  if (!text) return '';
+  try {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+      text = new URL(text).hostname;
+    } else if (text.includes('/')) {
+      text = text.split('/')[0] || '';
+    }
+  } catch {
+    return '';
+  }
+  text = text.replace(/:\d+$/, '').replace(/^\*\./, '').replace(/^www\./, '').replace(/\.$/, '');
+  if (!text || text.length > 253 || /\s/.test(text)) return '';
+  if (text === 'localhost') return 'localhost';
+  if (!text.includes('.') || text.includes('..')) return '';
+  const labels = text.split('.');
+  if (labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
+    return '';
+  }
+  return text;
+}
+
+function normalizeAllowlist(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const norm = normalizeDomain(item);
+    if (norm) seen.add(norm);
+  }
+  return Array.from(seen).slice(0, 64);
+}
+
+function normalizePresets(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seenIds = new Set();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const name = typeof entry.name === 'string' ? entry.name.trim().slice(0, 40) : '';
+    const lat = Number(entry.latitude);
+    const lon = Number(entry.longitude);
+    if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : `${name}-${out.length}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    out.push({ id, name, latitude: lat, longitude: lon });
+    if (out.length >= 24) break;
+  }
+  return out;
+}
+
+function extractHostFromUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (!parsed.protocol.startsWith('http')) return '';
+    return parsed.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+async function patchGpsState(patch) {
+  if (hasRuntimeMessaging) {
+    try {
+      const res = await chrome.runtime.sendMessage({ action: 'GPS_SET_STATE', ...patch });
+      if (res?.ok) return;
+    } catch {
+      // Fall back to direct storage update
+    }
+  }
+  const localPatch = {};
+  if (typeof patch.latitude === 'number') localPatch.latitude = patch.latitude;
+  if (typeof patch.longitude === 'number') localPatch.longitude = patch.longitude;
+  if (patch.scopeMode) localPatch.scopeMode = normalizeScopeMode(patch.scopeMode);
+  if (Array.isArray(patch.allowlist)) localPatch.allowlist = normalizeAllowlist(patch.allowlist);
+  if (Object.keys(localPatch).length > 0) await store.setLocal(localPatch);
+  if (typeof patch.enabled === 'boolean') await store.setSession({ enabled: patch.enabled });
+}
 
 function coordinate(text, limit) {
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return null;
@@ -207,6 +316,7 @@ function createTileImage(url, left, top, onLoad, onError) {
   img.className = 'tile-img';
   img.alt = '';
   img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
   img.style.left = `${left}px`;
   img.style.top = `${top}px`;
 
@@ -237,7 +347,7 @@ function createTileImage(url, left, top, onLoad, onError) {
 function renderSatelliteTiles() {
   const seq = ++renderSeq;
   const stageW = mapStage.clientWidth || 368;
-  const stageH = mapStage.clientHeight || 212;
+  const stageH = mapStage.clientHeight || 184;
   const { latitude, longitude, zoom } = mapView;
 
   const center = latLonToWorldPx(latitude, longitude, zoom);
@@ -384,6 +494,82 @@ function updateInputControls() {
   fieldHint.textContent = enabled ? 'Terkunci' : validPair ? '' : '±90, ±180';
 }
 
+function renderPresetsAndScope() {
+  presetListEl.replaceChildren();
+  if (presets.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'chip-empty';
+    empty.textContent = 'Belum ada preset lokasi.';
+    presetListEl.appendChild(empty);
+  } else {
+    for (const preset of presets) {
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'chip-apply';
+      applyBtn.disabled = enabled;
+      applyBtn.textContent = preset.name;
+      applyBtn.title = `${preset.latitude.toFixed(5)}, ${preset.longitude.toFixed(5)}`;
+      applyBtn.addEventListener('click', () => {
+        if (enabled) return;
+        coordinates.value = `${preset.latitude}, ${preset.longitude}`;
+        render('', true);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'chip-del';
+      delBtn.textContent = '×';
+      delBtn.setAttribute('aria-label', `Hapus ${preset.name}`);
+      delBtn.addEventListener('click', async () => {
+        presets = presets.filter((item) => item.id !== preset.id);
+        await store.setLocal({ presets });
+        renderPresetsAndScope();
+      });
+
+      chip.append(applyBtn, delBtn);
+      presetListEl.appendChild(chip);
+    }
+  }
+
+  scopeAllBtn.classList.toggle('is-active', scopeMode === 'all');
+  scopeAllowlistBtn.classList.toggle('is-active', scopeMode === 'allowlist');
+  allowlistPanel.hidden = scopeMode !== 'allowlist';
+
+  allowlistChipsEl.replaceChildren();
+  if (allowlist.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'chip-empty';
+    empty.textContent = 'Tambahkan domain agar Fake Location hanya aktif di situs tersebut.';
+    allowlistChipsEl.appendChild(empty);
+  } else {
+    for (const domain of allowlist) {
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'chip-label';
+      lbl.textContent = domain;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'chip-del';
+      delBtn.textContent = '×';
+      delBtn.setAttribute('aria-label', `Hapus ${domain}`);
+      delBtn.addEventListener('click', async () => {
+        allowlist = allowlist.filter((d) => d !== domain);
+        await patchGpsState({ allowlist });
+        renderPresetsAndScope();
+      });
+
+      chip.append(lbl, delBtn);
+      allowlistChipsEl.appendChild(chip);
+    }
+  }
+}
+
 function render(errorMessage = '', forceZoomReset = false) {
   const hasError = Boolean(errorMessage);
   document.body.classList.toggle('is-active', enabled);
@@ -404,6 +590,7 @@ function render(errorMessage = '', forceZoomReset = false) {
 
   updateInputControls();
   syncMapToInput(forceZoomReset);
+  renderPresetsAndScope();
 }
 
 function triggerError(message) {
@@ -420,23 +607,70 @@ async function activate() {
     triggerError(ERROR_MESSAGE);
     return;
   }
-  await store.setLocal(pair);
-  await store.setSession({ enabled: true });
+  if (scopeMode === 'allowlist' && allowlist.length === 0) {
+    triggerError(ALLOWLIST_EMPTY_MESSAGE);
+    return;
+  }
+  await patchGpsState({
+    enabled: true,
+    latitude: pair.latitude,
+    longitude: pair.longitude,
+    scopeMode,
+    allowlist,
+  });
   enabled = true;
   render();
 }
 
 async function deactivate() {
-  await store.setSession({ enabled: false });
+  await patchGpsState({ enabled: false });
   enabled = false;
   render();
 }
 
+async function saveCurrentAsPreset() {
+  const pair = coordinatePair(coordinates.value);
+  if (!pair) {
+    triggerError(ERROR_MESSAGE);
+    return;
+  }
+  const rawName = presetNameInput.value.trim().slice(0, 40);
+  const name = rawName || `${pair.latitude.toFixed(3)}, ${pair.longitude.toFixed(3)}`;
+  const nextPreset = {
+    id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    latitude: pair.latitude,
+    longitude: pair.longitude,
+  };
+  presets = [nextPreset, ...presets.filter((p) => p.name.toLowerCase() !== name.toLowerCase())].slice(0, 24);
+  presetNameInput.value = '';
+  await store.setLocal({ presets });
+  renderPresetsAndScope();
+}
+
+async function applyScopeMode(nextMode) {
+  scopeMode = normalizeScopeMode(nextMode);
+  await patchGpsState({ scopeMode });
+  renderPresetsAndScope();
+}
+
+async function addAllowlistDomain(rawDomain) {
+  const domain = normalizeDomain(rawDomain);
+  if (!domain) return;
+  allowlist = Array.from(new Set([...allowlist, domain])).slice(0, 64);
+  allowlistInput.value = '';
+  await patchGpsState({ allowlist });
+  renderPresetsAndScope();
+}
+
 Promise.all([
-  store.getLocal(['latitude', 'longitude']),
+  store.getLocal(['latitude', 'longitude', 'scopeMode', 'allowlist', 'presets']),
   store.getSession('enabled'),
 ]).then(([stored, session]) => {
   enabled = session.enabled === true;
+  scopeMode = normalizeScopeMode(stored.scopeMode);
+  allowlist = normalizeAllowlist(stored.allowlist);
+  presets = normalizePresets(stored.presets);
   coordinates.value =
     stored.latitude != null && stored.longitude != null
       ? `${stored.latitude}, ${stored.longitude}`
@@ -588,5 +822,46 @@ toggle.addEventListener('click', () => {
     deactivate();
   } else {
     activate();
+  }
+});
+
+presetSaveBtn.addEventListener('click', () => {
+  saveCurrentAsPreset();
+});
+
+presetNameInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    saveCurrentAsPreset();
+  }
+});
+
+scopeAllBtn.addEventListener('click', () => {
+  applyScopeMode('all');
+});
+
+scopeAllowlistBtn.addEventListener('click', () => {
+  applyScopeMode('allowlist');
+});
+
+allowlistAddBtn.addEventListener('click', () => {
+  addAllowlistDomain(allowlistInput.value);
+});
+
+allowlistInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    addAllowlistDomain(allowlistInput.value);
+  }
+});
+
+allowlistCurrentBtn.addEventListener('click', async () => {
+  if (typeof chrome === 'undefined' || !chrome.tabs?.query) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const host = extractHostFromUrl(tab?.url);
+    if (host) await addAllowlistDomain(host);
+  } catch {
+    // Ignore tab query errors in preview
   }
 });

@@ -132,6 +132,47 @@
     </button>
 
     <p id="status" role="status"></p>
+
+    <section class="extra-card" aria-label="Lokasi tersimpan">
+      <div class="extra-head">
+        <span class="extra-label">Lokasi Tersimpan</span>
+      </div>
+      <div class="inline-form">
+        <input
+          id="preset-name"
+          type="text"
+          maxlength="40"
+          autocomplete="off"
+          placeholder="Nama lokasi (cth. Kantor)"
+        >
+        <button id="preset-save" type="button" class="mini-btn mini-btn-accent">Simpan</button>
+      </div>
+      <div id="preset-list" class="chip-list"></div>
+    </section>
+
+    <section class="extra-card" aria-label="Cakupan situs">
+      <div class="extra-head">
+        <span class="extra-label">Cakupan Situs</span>
+        <div class="seg-group" role="group" aria-label="Mode cakupan situs">
+          <button id="scope-all" type="button" class="seg-btn is-active">Semua</button>
+          <button id="scope-allowlist" type="button" class="seg-btn">Daftar Situs</button>
+        </div>
+      </div>
+      <div id="allowlist-panel" class="allowlist-panel" hidden>
+        <div class="inline-form">
+          <input
+            id="allowlist-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="contoh.com"
+          >
+          <button id="allowlist-add" type="button" class="mini-btn" aria-label="Tambah domain">+</button>
+          <button id="allowlist-current" type="button" class="mini-btn mini-btn-accent">+ Situs Ini</button>
+        </div>
+        <div id="allowlist-chips" class="chip-list"></div>
+      </div>
+    </section>
   </main>
 
   <script src="popup.js"></script>
