@@ -40,6 +40,22 @@ const allowlistInput = document.querySelector('#allowlist-input');
 const allowlistAddBtn = document.querySelector('#allowlist-add');
 const allowlistCurrentBtn = document.querySelector('#allowlist-current');
 const allowlistChipsEl = document.querySelector('#allowlist-chips');
+const themeToggleBtn = document.querySelector('#theme-toggle');
+
+function applyTheme(mode) {
+  if (mode === 'light' || mode === 'dark') {
+    document.documentElement.dataset.theme = mode;
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+function isCurrentlyDark() {
+  const cur = document.documentElement.dataset.theme;
+  if (cur === 'dark') return true;
+  if (cur === 'light') return false;
+  return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ?? false;
+}
 
 const ERROR_MESSAGE =
   'Tempel latitude, longitude (contoh: -7.280031768790408, 112.79311753643455). Batas: ±90, ±180.';
@@ -346,8 +362,8 @@ function createTileImage(url, left, top, onLoad, onError) {
 
 function renderSatelliteTiles() {
   const seq = ++renderSeq;
-  const stageW = mapStage.clientWidth || 368;
-  const stageH = mapStage.clientHeight || 184;
+  const stageW = mapStage.clientWidth || 380;
+  const stageH = mapStage.clientHeight || 176;
   const { latitude, longitude, zoom } = mapView;
 
   const center = latLonToWorldPx(latitude, longitude, zoom);
@@ -664,9 +680,10 @@ async function addAllowlistDomain(rawDomain) {
 }
 
 Promise.all([
-  store.getLocal(['latitude', 'longitude', 'scopeMode', 'allowlist', 'presets']),
+  store.getLocal(['latitude', 'longitude', 'scopeMode', 'allowlist', 'presets', 'theme']),
   store.getSession('enabled'),
 ]).then(([stored, session]) => {
+  applyTheme(stored.theme);
   enabled = session.enabled === true;
   scopeMode = normalizeScopeMode(stored.scopeMode);
   allowlist = normalizeAllowlist(stored.allowlist);
@@ -864,4 +881,10 @@ allowlistCurrentBtn.addEventListener('click', async () => {
   } catch {
     // Ignore tab query errors in preview
   }
+});
+
+themeToggleBtn?.addEventListener('click', () => {
+  const next = isCurrentlyDark() ? 'light' : 'dark';
+  applyTheme(next);
+  store.setLocal({ theme: next });
 });
